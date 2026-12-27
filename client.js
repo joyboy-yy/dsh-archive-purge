@@ -7,8 +7,9 @@
  *     mechanisms, because neither alone is a guarantee: a stylesheet that hides
  *     every archived session row by its own `data-row-key` (the sidebar keeps
  *     rendering those rows whenever its “归档显示” filter is set to show
- *     archived), and a reset of that persisted filter back to its shipped
- *     default so the menu stops claiming otherwise.
+ *     archived), and a reset/pin of that filter in both the persisted view
+ *     and the live sidebar store so the menu stops claiming otherwise and
+ *     hidden rows stop occupying the sidebar's expansion window.
  *  2. **A management surface.** One global panel — a sidebar icon plus the
  *     centre column — listing every archived session with its workspace, path,
  *     disk footprint and time, offering restore and permanent delete.
@@ -1063,17 +1064,64 @@ ${exact}
       style.textContent = buildCss(Array.isArray(initialIds) ? initialIds : [])
       ctx.effect(() => () => style.remove(), 'archive-purge: styles')
 
-      // --- Persisted sidebar filter: force the shipped default ---------------
-      if (resetArchivedFilter() !== undefined) {
-        // The shipped view store may hydrate after this plugin loads; one
-        // deferred pass covers that ordering without fighting a later choice.
-        ctx.effect(() => {
-          const handle = window.setTimeout(() => {
-            resetArchivedFilter()
-          }, 2500)
-          return () => window.clearTimeout(handle)
-        }, 'archive-purge: archived-filter reset')
-      }
+      // --- Persisted + live sidebar filter: force the shipped default --------
+      // Resetting localStorage alone only helps the next hydration: the sidebar
+      // plugin creates its view store at activation and keeps the old filter in
+      // memory. Reach the same cached store instance through the slot's
+      // declared handle and pin the filter on every change, so hidden archived
+      // rows never occupy a group's 5-row expansion window without a restart.
+      ctx.effect(() => {
+        const watched = new WeakSet()
+        const pin = (instance) => {
+          let snapshot
+          try {
+            snapshot = typeof instance.getSnapshot === 'function' ? instance.getSnapshot() : undefined
+          } catch {
+            return
+          }
+          if (snapshot === undefined || snapshot.archivedFilter === ARCHIVED_FILTER_DEFAULT) return
+          try {
+            if (typeof instance.actions?.setArchivedFilter === 'function') {
+              instance.actions.setArchivedFilter(ARCHIVED_FILTER_DEFAULT)
+            } else if (typeof instance.store?.update === 'function') {
+              instance.store.update((draft) => { draft.archivedFilter = ARCHIVED_FILTER_DEFAULT })
+            }
+          } catch {
+            // The persisted reset remains as the next-hydration fallback.
+          }
+        }
+        const force = () => {
+          resetArchivedFilter()
+          let entries = []
+          try {
+            entries = typeof ctx.slots?.entries === 'function'
+              ? ctx.slots.entries('sidebar.workspaces')
+              : []
+          } catch {
+            entries = []
+          }
+          for (const entry of entries) {
+            const handle = entry?.store
+            if (handle === null || handle === undefined) continue
+            let instance
+            try {
+              instance = typeof handle.create === 'function' ? handle.create() : handle
+            } catch {
+              continue
+            }
+            if (instance === null || instance === undefined) continue
+            if (typeof instance.subscribe === 'function' && !watched.has(instance)) {
+              watched.add(instance)
+              instance.subscribe(() => { pin(instance) })
+            }
+            pin(instance)
+          }
+        }
+        force()
+        return typeof ctx.slots?.subscribe === 'function'
+          ? ctx.slots.subscribe('sidebar.workspaces', force)
+          : undefined
+      }, 'archive-purge: archived-filter pin')
 
       const runDelete = async (ids) => {
         const response = await fetch(`${API}/delete`, {

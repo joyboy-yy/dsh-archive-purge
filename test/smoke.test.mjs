@@ -89,12 +89,13 @@ function loadClientHalf({ persistedView } = {}) {
  * @param options - `archivedSessionIds` seeds the workspaces service facade.
  * @returns the stub context plus the recorded calls.
  */
-function stubContext({ archivedSessionIds = [] } = {}) {
+function stubContext({ archivedSessionIds = [], liveViewStore } = {}) {
   const routes = []
   const slots = []
   const effects = []
   const locales = []
   const workspacesSnapshot = { archivedSessionIds }
+  const slotEntries = liveViewStore === undefined ? [] : [{ store: liveViewStore.handle }]
   const ctx = {
     logger: { warn: () => {}, info: () => {} },
     get: (name) => (name === 'workspaces'
@@ -116,6 +117,8 @@ function stubContext({ archivedSessionIds = [] } = {}) {
     slots: {
       inject: (name, fn) => { fn(); return () => {} },
       register: (config, component) => { slots.push({ config, component }); return () => {} },
+      entries: (key) => (key === 'sidebar.workspaces' ? slotEntries : []),
+      subscribe: () => () => {},
     },
     locale: {
       register: (ns, dict) => { locales.push({ ns, dict }); return () => {} },
@@ -125,6 +128,31 @@ function stubContext({ archivedSessionIds = [] } = {}) {
     },
   }
   return { ctx, routes, slots, effects, locales }
+}
+
+/**
+ * A live workspace-view store stub: snapshot reads, subscriptions and the
+ * `setArchivedFilter` action the sidebar plugin exposes.
+ * @param initialFilter - starting `archivedFilter` value.
+ * @returns the store instance and the slot-declared handle that reaches it.
+ */
+function createLiveViewStore(initialFilter) {
+  let snapshot = { archivedFilter: initialFilter }
+  const listeners = new Set()
+  const instance = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    actions: {
+      setArchivedFilter: (filter) => {
+        snapshot = { ...snapshot, archivedFilter: filter }
+        for (const listener of [...listeners]) listener()
+      },
+    },
+  }
+  return { instance, handle: { create: () => instance } }
 }
 
 /**
@@ -295,6 +323,20 @@ test('client half leaves an already-default filter untouched', () => {
   const exports = captured.factory(() => reactStub())
   exports.apply(stubContext().ctx)
   assert.equal(storage.get('dsh.workspace.view.v5'), original)
+})
+
+test('client half resets and pins the live workspace view store archived filter', () => {
+  const live = createLiveViewStore('show')
+  const { captured, storage } = loadClientHalf({
+    persistedView: JSON.stringify({ archivedFilter: 'show' }),
+  })
+  const exports = captured.factory(() => reactStub())
+  exports.apply(stubContext({ liveViewStore: live }).ctx)
+
+  assert.equal(live.instance.getSnapshot().archivedFilter, 'default', 'the live store is reset without a reload')
+  live.instance.actions.setArchivedFilter('show')
+  assert.equal(live.instance.getSnapshot().archivedFilter, 'default', 'a later Show archived choice is pinned back')
+  assert.equal(JSON.parse(storage.get('dsh.workspace.view.v5')).archivedFilter, 'default')
 })
 
 test('both halves agree on the route prefix and the package name', () => {

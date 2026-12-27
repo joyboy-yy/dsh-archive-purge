@@ -30,7 +30,7 @@ dsh plugin --profile desktop add dsh-archive-purge
 | | 行为 |
 |---|---|
 | **强制隐藏** | 侧栏会话列表中，任何已归档会话行都不再显示——无论「视图选项 → 归档显示」被切成什么。做法是 `shell.overlay` 上一个常驻组件按注册表里的 `archivedSessionIds` 动态写入 `[data-row-key="session:<id>"]{display:none}`，另外附带按无障碍描述匹配的兜底规则（覆盖搜索结果行）。 |
-| **筛选复位** | 浏览器持久化的 `dsh.workspace.view.v5` 里，`archivedFilter` 会被复位回出厂默认 `default`（即「隐藏已归档」），这样菜单不再显示成「全部对话（显示已归档）」而实际看不到东西。 |
+| **筛选复位与钉死** | 浏览器持久化的 `dsh.workspace.view.v5` 和侧栏正在使用的内存视图 store 里，`archivedFilter` 都会被复位并保持为出厂默认 `default`（即「隐藏已归档」），这样菜单不再显示成「全部对话（显示已归档）」而实际看不到东西，已归档行也不会再占着工作区分组展开时的名额——无需重启即可生效。 |
 | **管理面板** | 侧栏面板图标 →「已归档管理」：统一列出全部已归档会话，含工作区、路径、磁盘占用、创建时间、子会话数；支持搜索、多选、批量取消归档。 |
 | **彻底删除** | 逐条或批量彻底删除，弹窗二次确认（列出会话、体积、将删除的内容）。 |
 
@@ -82,6 +82,7 @@ DSH 的浏览器会话列表是**事件驱动**的：它只会因 `api-session/a
 
 - 宿主半侧为了让删除精确落点，**逐字复制**了 `dsh-session-persistence-jsonl` 里的纯函数 `encodeSegment`。DSH 升级若改动会话目录布局，这个函数必须跟着改；在此之前，删除会因「目录名不等于编码后的会话 id / 目录内没有会话日志」而拒绝执行，而不是删错东西。
 - 客户端半侧的隐藏规则依赖侧栏会话行的 `data-row-key="session:<id>"` 属性（`dsh-client-ui-workspace` 自己加的稳定标记），以及已归档行/搜索结果行上的 `aria-description` 文案。前者变化时，`aria-description` 兜底规则仍然生效。
+- 客户端半侧通过 `sidebar.workspaces` slot 声明的 store handle 读取并钉住内存视图 store 的 `archivedFilter`；DSH 升级若改动该 slot 名、store handle 或字段名，需要同步这处逻辑（`localStorage` 复位仍作为下一次加载的后备）。
 - **没有构建步骤，也没有运行时依赖**：两半都是直接发布的纯 ESM，宿主半侧除了 Node 内置模块不导入任何东西。
 - 宿主半侧的代码改动**不会热重载**（Node 的 ESM 缓存按路径命中），改完 `index.js` 需要重启 DSH 或通过插件页面重新启用该 bundle 来生效；`client.js` 会被客户端 HMR 自动替换。
 

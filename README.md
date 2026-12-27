@@ -31,7 +31,7 @@ Use your own profile name in place of `desktop` (for example `web`). Then switch
 | | Behaviour |
 |---|---|
 | **Always hidden** | In the sidebar conversation list, an archived session row is never shown — whatever *View options → Archived* is set to. A component registered on `shell.overlay` writes `[data-row-key="session:<id>"]{display:none}` for every id in the registry's `archivedSessionIds`, plus a fallback rule keyed on the accessible description so archived search-result rows are covered as well. |
-| **Filter reset** | The browser-persisted `dsh.workspace.view.v5` has its `archivedFilter` reset to the shipped default (`default`, i.e. "hide archived"), so the menu stops claiming "All conversations (show archived)" while showing nothing. |
+| **Filter reset & pin** | Both the browser-persisted `dsh.workspace.view.v5` and the live sidebar view store have their `archivedFilter` reset and kept at the shipped default (`default`, i.e. "hide archived"), so the menu stops claiming "All conversations (show archived)" and archived rows stop consuming a workspace group's expansion slots — no restart needed. |
 | **Management panel** | A sidebar icon plus a centre-column panel lists every archived session with its workspace, path, disk footprint, creation time and child-session count; it supports search, multi-select and batch unarchive. |
 | **Permanent delete** | Delete sessions one at a time or in bulk, behind a confirmation dialog that names the sessions, their size, and exactly what will be removed. |
 
@@ -83,6 +83,7 @@ Two layers remove it:
 
 - To land a delete precisely, the host half **copies verbatim** the `encodeSegment` function from `dsh-session-persistence-jsonl`. If a DSH upgrade changes the session directory layout, that function has to follow it. Until then a delete refuses (because the directory name is not the encoded session id, or holds no session log) rather than removing the wrong thing.
 - The client hide rule depends on the sidebar's `data-row-key="session:<id>"` attribute, which `dsh-client-ui-workspace` adds itself. If that ever changes, the `aria-description` fallback rule still applies.
+- The client half reaches the live workspace view store through the `sidebar.workspaces` slot's declared store handle and pins its `archivedFilter`. If a DSH upgrade renames that slot, its store handle, or the field, this logic has to follow (the `localStorage` reset still serves as the next-hydration fallback).
 - There is **no build step and no runtime dependency**: both halves are plain ESM shipped as-is, and the host half imports nothing but Node builtins.
 - Host-half edits do **not** hot-reload (Node's ESM cache keys on path) — restart DSH or re-enable the bundle in the Plugins page. `client.js` is replaced by client-side HMR automatically.
 
